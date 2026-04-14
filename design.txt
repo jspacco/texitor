@@ -1,0 +1,186 @@
+Mini Text Editor — Design Document
+Overview
+A Java Swing desktop text editor application. Single file being edited at a time. Supports typed text input, undo/redo via a custom Command pattern (not javax.swing.undo — build it from scratch), and basic file operations. The architecture separates model, view, and controller concerns explicitly.
+
+Required Java Features (Non-Negotiable)
+These must appear in the implementation because they are the point:
+
+Inheritance: Abstract base class with concrete subclasses
+Interfaces: At least one interface implemented by multiple classes
+Encapsulation: All model fields private; access only via methods
+Java Swing: GUI built entirely with Swing components
+Event/Action Listeners: All GUI interactions wired via listeners
+State: A model object holds document state; GUI reads from and writes to it
+Undo/Redo: Custom Command pattern using a stack, not UndoManager
+
+
+Architecture
+The Command Interface
+interface Command {
+    void execute();
+    void undo();
+    String getDescription();  // e.g. "Insert 'hello'" — useful for debugging
+}
+Abstract Base Class: TextCommand
+abstract class TextCommand implements Command {
+    protected DocumentModel document;
+    protected int position;
+    
+    public TextCommand(DocumentModel document, int position) { ... }
+    
+    // getDescription() is abstract — subclasses must implement it
+}
+Concrete Command Subclasses
+InsertCommand extends TextCommand
+
+Fields: String insertedText
+execute(): inserts text at position in document
+undo(): removes that text from document
+
+DeleteCommand extends TextCommand
+
+Fields: String deletedText, int length
+execute(): removes text at position
+undo(): reinserts deletedText at position
+
+ReplaceCommand extends TextCommand
+
+Fields: String oldText, String newText
+execute(): replaces oldText with newText at position
+undo(): replaces newText back with oldText at position
+
+
+DocumentModel
+This is the single source of truth. The GUI never directly manipulates text — it always goes through this class.
+class DocumentModel {
+    private StringBuilder content;
+    private boolean modified;
+    private String fileName;
+
+    public void insert(int position, String text) { ... }
+    public void delete(int start, int end) { ... }
+    public String getText() { ... }
+    public String getText(int start, int end) { ... }
+    public int getLength() { ... }
+    public boolean isModified() { ... }
+    public void setModified(boolean modified) { ... }
+    public String getFileName() { ... }
+    public void setFileName(String name) { ... }
+}
+All fields private. No public access to the StringBuilder directly. Ever.
+
+CommandHistory
+Manages undo/redo stacks.
+class CommandHistory {
+    private Deque<Command> undoStack;
+    private Deque<Command> redoStack;
+
+    public void execute(Command cmd) {
+        cmd.execute();
+        undoStack.push(cmd);
+        redoStack.clear();   // important: new action clears redo history
+    }
+
+    public void undo() {
+        if (!undoStack.isEmpty()) {
+            Command cmd = undoStack.pop();
+            cmd.undo();
+            redoStack.push(cmd);
+        }
+    }
+
+    public void redo() {
+        if (!redoStack.isEmpty()) {
+            Command cmd = redoStack.pop();
+            cmd.execute();
+            undoStack.push(cmd);
+        }
+    }
+
+    public boolean canUndo() { return !undoStack.isEmpty(); }
+    public boolean canRedo() { return !redoStack.isEmpty(); }
+}
+
+EditorController
+Sits between the GUI and the model. The GUI calls controller methods; the controller creates Command objects and passes them to CommandHistory.
+class EditorController {
+    private DocumentModel document;
+    private CommandHistory history;
+    private EditorView view;
+
+    public void insertText(int position, String text) {
+        Command cmd = new InsertCommand(document, position, text);
+        history.execute(cmd);
+        view.refresh();
+    }
+
+    public void deleteText(int start, int end) {
+        String deleted = document.getText(start, end);
+        Command cmd = new DeleteCommand(document, start, deleted);
+        history.execute(cmd);
+        view.refresh();
+    }
+
+    public void undo() {
+        history.undo();
+        view.refresh();
+    }
+
+    public void redo() {
+        history.redo();
+        view.refresh();
+    }
+
+    public void newFile() { ... }
+    public void openFile() { ... }
+    public void saveFile() { ... }
+}
+
+EditorView
+The Swing GUI class. Responsible only for display and wiring listeners. Makes no decisions about document state.
+Components:
+
+JFrame as the top-level window
+JTextArea (inside a JScrollPane) as the editing surface
+JMenuBar with two menus:
+
+File: New, Open, Save, Exit
+Edit: Undo, Redo
+
+
+JLabel status bar at the bottom showing filename and modified status (e.g., myfile.txt [modified])
+
+Listener wiring:
+The JTextArea should use a DocumentListener (from javax.swing.event) to detect changes and route them through the controller. Specifically:
+
+insertUpdate() → call controller.insertText(...)
+removeUpdate() → call controller.deleteText(...)
+
+Menu items use ActionListener:
+
+Undo menu item → controller.undo()
+Redo menu item → controller.redo()
+Keyboard shortcuts: Ctrl+Z for undo, Ctrl+Y for redo, wired via JMenuItem.setAccelerator()
+
+refresh() method: Called by the controller after any state change. Syncs the JTextArea content from DocumentModel.getText() and updates the status bar label. Must avoid triggering the DocumentListener during refresh (use a boolean guard flag isRefreshing).
+
+File Operations
+
+New: If document is modified, show JOptionPane.showConfirmDialog asking to save first. Then clear document model and refresh.
+Open: JFileChooser to select a file. Read contents into DocumentModel. Clear command history (undo stack should not survive opening a new file).
+Save: If no filename, behave like Save As. Write DocumentModel.getText() to file. Set modified = false.
+Exit: If modified, prompt to save. Then System.exit(0).
+
+
+Class Summary
+Class/InterfaceRoleCommandInterface — execute, undo, getDescriptionTextCommandAbstract class — holds document ref and positionInsertCommandConcrete command — insert textDeleteCommandConcrete command — delete textReplaceCommandConcrete command — replace textDocumentModelEncapsulated document stateCommandHistoryUndo/redo stack managementEditorControllerWires GUI actions to commandsEditorViewSwing GUI, listeners, display onlyMainEntry point, constructs and wires everything
+
+What Must Not Happen
+
+GUI components must not directly modify DocumentModel fields
+Do not use javax.swing.undo.UndoManager — the point is to build Command pattern from scratch
+Build & Deployment
+- Build System: Gradle
+- Java Version: Java 21
+- Output: Single executable JAR file
+- Artifacts: Includes gradlew, gradlew.bat, and the gradle/ wrapper folder
